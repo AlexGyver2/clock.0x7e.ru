@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Пошаговый генератор разового G-кода (Mach3 / NVEM V2)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            cnc: {
+              bg: '#090d12',
+              card: '#111821',
+              cardHover: '#17212e',
+              border: '#253244',
+              accent: '#38bdf8',
+              ok: '#22c55e',
+              warn: '#f59e0b',
+              danger: '#ef4444',
+            }
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-cnc-bg text-slate-100 font-sans min-h-screen antialiased selection:bg-sky-500/30 selection:text-sky-200">
+  <div class="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-7 space-y-4 sm:space-y-5">
+
+    <!-- Шапка -->
+    <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-cnc-border pb-4">
+      <div>
+        <div class="flex items-center gap-3">
+          <span class="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 border border-sky-400/30 text-sky-400 font-mono font-extrabold text-lg">G</span>
+          <div>
+            <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
+              Генератор разового G-кода
+            </h1>
+            <p class="text-xs sm:text-sm text-slate-400">
+              Mach3 / Novusun NVEM V2 · поле <span class="text-slate-200 font-semibold">ВВОД</span> на вкладке <span class="text-slate-200 font-semibold">РВД Alt2</span>
+            </p>
+          </div>
+        </div>
+      </div>
+      <div class="flex items-center gap-2 self-start sm:self-center">
+        <span class="inline-flex items-center gap-2 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-3 py-1.5 text-xs font-medium text-emerald-300">
+          <span class="h-2 w-2 rounded-full bg-emerald-400"></span>
+          Автономно / офлайн
+        </span>
+      </div>
+    </header>
+
+    <!-- Компактная панель быстрых примеров в 1 клик -->
+    <section class="bg-cnc-card border border-cnc-border rounded-2xl p-3.5 sm:p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">
+          Быстрые примеры (1 клик)
+        </h2>
+        <button id="resetAllBtn" type="button" class="text-xs font-medium text-slate-400 hover:text-white underline underline-offset-4 transition">
+          Очистить координаты
+        </button>
+      </div>
+      <div id="presetsBar" class="flex flex-wrap gap-2"></div>
+    </section>
+
+    <!-- Основная рабочая сетка -->
+    <main class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+
+      <!-- Левая колонка: 3 шага -->
+      <div class="lg:col-span-7 space-y-4">
+
+        <!-- БЛОК 1: Где и что надо сделать -->
+        <section class="bg-cnc-card border border-cnc-border rounded-2xl p-4 sm:p-5 space-y-4">
+          <h2 class="text-base sm:text-lg font-bold text-white flex items-center gap-2.5">
+            <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/20 border border-sky-400/30 text-sky-300 font-mono text-sm">1</span>
+            Где и что надо сделать
+          </h2>
+
+          <!-- Подблок 1А: Откуда считать (Где) -->
+          <div class="space-y-2">
+            <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Откуда считать (Где)
+            </div>
+            <div id="originButtons" class="grid grid-cols-1 sm:grid-cols-3 gap-2"></div>
+          </div>
+
+          <!-- Подблок 1Б: Что надо сделать (Действие) -->
+          <div class="space-y-2 pt-2 border-t border-cnc-border/70">
+            <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Что надо сделать (Действие)
+            </div>
+            <div id="actionButtons" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+          </div>
+
+          <!-- Подблок для «Только сменить режим» -->
+          <div id="modeOnlyBox" class="hidden pt-2 border-t border-cnc-border/70 space-y-2">
+            <div class="text-xs font-semibold uppercase tracking-wider text-sky-300">
+              Какой режим включить
+            </div>
+            <div id="modeOnlyButtons" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+          </div>
+        </section>
+
+        <!-- БЛОК 2: Куда и на сколько надо сделать -->
+        <section class="bg-cnc-card border border-cnc-border rounded-2xl p-4 sm:p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-base sm:text-lg font-bold text-white flex items-center gap-2.5">
+              <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 font-mono text-sm">2</span>
+              Куда и на сколько надо сделать
+            </h2>
+            <span id="coordHintBadge" class="text-[11px] sm:text-xs font-medium text-slate-300 bg-slate-800/80 border border-cnc-border px-2.5 py-1 rounded-lg"></span>
+          </div>
+
+          <div id="noParamsMsg" class="hidden rounded-xl border border-cnc-border bg-slate-900/60 p-4 text-sm text-slate-300">
+            Координаты не требуются для выбранного действия.
+          </div>
+
+          <div id="paramsGrid" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <!-- X -->
+            <div data-field="X" class="param-box space-y-1.5">
+              <label for="inX" class="flex items-center justify-between text-xs font-semibold text-slate-300">
+                <span>Ось X <span class="text-slate-500 font-normal">(мм)</span></span>
+                <span class="text-[10px] text-slate-500">пусто = не менять</span>
+              </label>
+              <input id="inX" type="number" step="any" placeholder="не менять" class="w-full rounded-xl bg-[#0a0f16] border border-cnc-border px-3.5 py-3 text-base font-mono text-white placeholder-slate-600 focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 transition" />
+            </div>
+
+            <!-- Y -->
+            <div data-field="Y" class="param-box space-y-1.5">
+              <label for="inY" class="flex items-center justify-between text-xs font-semibold text-slate-300">
+                <span>Ось Y <span class="text-slate-500 font-normal">(мм)</span></span>
+                <span class="text-[10px] text-slate-500">пусто = не менять</span>
+              </label>
+              <input id="inY" type="number" step="any" placeholder="не менять" class="w-full rounded-xl bg-[#0a0f16] border border-cnc-border px-3.5 py-3 text-base font-mono text-white placeholder-slate-600 focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 transition" />
+            </div>
+
+            <!-- Z -->
+            <div data-field="Z" class="param-box space-y-1.5">
+              <label for="inZ" class="flex items-center justify-between text-xs font-semibold text-slate-300">
+                <span id="labelZ">Ось Z <span class="text-slate-500 font-normal">(мм)</span></span>
+                <span class="text-[10px] text-slate-500">пусто = не менять</span>
+              </label>
+              <input id="inZ" type="number" step="any" placeholder="не менять" class="w-full rounded-xl bg-[#0a0f16] border border-cnc-border px-3.5 py-3 text-base font-mono text-white placeholder-slate-600 focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 transition" />
+            </div>
+
+            <!-- R -->
+            <div data-field="R" class="param-box space-y-1.5">
+              <label for="inR" class="flex items-center justify-between text-xs font-semibold text-slate-300">
+                <span id="labelR">Радиус R <span class="text-slate-500 font-normal">(мм)</span></span>
+              </label>
+              <input id="inR" type="number" step="any" placeholder="напр. 10" class="w-full rounded-xl bg-[#0a0f16] border border-cnc-border px-3.5 py-3 text-base font-mono text-white placeholder-slate-600 focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 transition" />
+            </div>
+
+            <!-- P -->
+            <div data-field="P" class="param-box space-y-1.5">
+              <label for="inP" class="flex items-center justify-between text-xs font-semibold text-slate-300">
+                <span>Время паузы P <span class="text-slate-500 font-normal">(сек)</span></span>
+              </label>
+              <input id="inP" type="number" step="any" placeholder="напр. 2" class="w-full rounded-xl bg-[#0a0f16] border border-cnc-border px-3.5 py-3 text-base font-mono text-white placeholder-slate-600 focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 transition" />
+            </div>
+
+            <!-- Q -->
+            <div data-field="Q" class="param-box space-y-1.5">
+              <label for="inQ" class="flex items-center justify-between text-xs font-semibold text-slate-300">
+                <span>Шаг врезания Q <span class="text-slate-500 font-normal">(мм)</span></span>
+              </label>
+              <input id="inQ" type="number" step="any" placeholder="напр. 2" class="w-full rounded-xl bg-[#0a0f16] border border-cnc-border px-3.5 py-3 text-base font-mono text-white placeholder-slate-600 focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400 transition" />
+            </div>
+          </div>
+
+          <p id="directionHint" class="text-xs text-slate-400 pt-1 hidden"></p>
+        </section>
+
+        <!-- БЛОК 3: Как быстро делать -->
+        <section class="bg-cnc-card border border-cnc-border rounded-2xl p-4 sm:p-5 space-y-3">
+          <h2 class="text-base sm:text-lg font-bold text-white flex items-center gap-2.5">
+            <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/20 border border-amber-400/30 text-amber-300 font-mono text-sm">3</span>
+            Как быстро делать
+          </h2>
+
+          <div id="speedMessage" class="hidden rounded-xl border border-cnc-border bg-slate-900/60 p-4 text-sm text-slate-300"></div>
+
+          <div id="speedControl" class="space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-end gap-3">
+              <div class="flex-1 space-y-1.5">
+                <label for="inF" class="block text-xs font-semibold text-slate-300">
+                  Скорость подачи F <span class="text-slate-500 font-normal">(мм/мин)</span>
+                </label>
+                <input id="inF" type="number" step="any" min="1" placeholder="напр. 50" class="w-full rounded-xl bg-[#0a0f16] border border-cnc-border px-3.5 py-3 text-base font-mono text-white placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition" />
+              </div>
+              <div id="feedPresets" class="flex flex-wrap gap-2"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Переключатель безопасности (активен для G91) -->
+        <section id="safetyReturnCard" class="bg-cnc-card border border-amber-500/30 rounded-2xl p-4">
+          <label class="flex items-start gap-3 cursor-pointer select-none">
+            <input id="chkReturnG90" type="checkbox" checked class="mt-1 h-5 w-5 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500 focus:ring-offset-0" />
+            <div>
+              <span class="text-sm sm:text-base font-semibold text-amber-300">
+                Добавить безопасный возврат в G90 следующей строкой
+              </span>
+              <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+                Рекомендуется всегда: станок запоминает режим <code class="font-mono text-slate-200">G91</code>, и следующая команда без сброса может поехать не туда.
+              </p>
+            </div>
+          </label>
+        </section>
+      </div>
+
+      <!-- Правая колонка: Итоговый блок -->
+      <div class="lg:col-span-5 lg:sticky lg:top-5 space-y-4">
+        <section class="bg-cnc-card border border-cnc-border rounded-2xl p-4 sm:p-5 shadow-2xl shadow-black/40 space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">
+              Готовый G-код и описание
+            </h2>
+            <span id="linesBadge" class="font-mono text-xs text-slate-400 bg-slate-800/80 border border-cnc-border px-2 py-0.5 rounded-md">
+              1 строка
+            </span>
+          </div>
+
+          <!-- Поле с кодом -->
+          <div class="rounded-xl bg-[#06090d] border border-slate-700/80 p-4 sm:p-5 min-h-[96px] flex items-center">
+            <pre id="codeOutput" class="font-mono text-xl sm:text-2xl font-bold text-sky-300 whitespace-pre-wrap break-all leading-relaxed w-full"></pre>
+          </div>
+
+          <!-- Кнопка копирования -->
+          <button id="copyBtn" type="button" class="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.99] text-slate-950 font-extrabold py-3.5 px-5 text-base transition shadow-lg shadow-sky-500/20">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+            <span id="copyBtnText">Скопировать</span>
+          </button>
+
+          <!-- Блок "Что это сделает" -->
+          <div class="rounded-xl border border-cnc-border bg-slate-900/70 p-4 space-y-1.5">
+            <div class="text-xs font-bold uppercase tracking-wider text-emerald-400">
+              Что это сделает
+            </div>
+            <p id="humanDesc" class="text-sm sm:text-base text-slate-100 leading-relaxed"></p>
+          </div>
+
+          <!-- Предупреждения по безопасности -->
+          <div id="warningsArea" class="hidden space-y-2"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    // --- Конфигурация ---
+    const ORIGINS = [
+      { code: 'G90', title: 'От нуля детали', sub: 'G90 — абсолютные' },
+      { code: 'G91', title: 'От текущей точки', sub: 'G91 — сдвиг отсюда' },
+      { code: 'G53', title: 'В координатах станка', sub: 'G53 — без учёта G54' },
+    ];
+
+    const ACTIONS = [
+      { code: 'G0', title: 'Быстрый переезд', sub: 'G0 — в воздухе', fields: ['X', 'Y', 'Z'], needsFeed: false },
+      { code: 'G1', title: 'Ровный проход / рез', sub: 'G1 — по прямой', fields: ['X', 'Y', 'Z'], needsFeed: true },
+      { code: 'G2', title: 'Дуга по часовой', sub: 'G2 — CW с радиусом R', fields: ['X', 'Y', 'Z', 'R'], needsFeed: true },
+      { code: 'G3', title: 'Дуга против часовой', sub: 'G3 — CCW с радиусом R', fields: ['X', 'Y', 'Z', 'R'], needsFeed: true },
+      { code: 'G31', title: 'Щуп до касания', sub: 'G31 — до входа Probe', fields: ['X', 'Y', 'Z'], needsFeed: true },
+      { code: 'G4', title: 'Пауза на месте', sub: 'G4 — ожидание P', fields: ['P'], needsFeed: false },
+      { code: 'G81', title: 'Простое сверление', sub: 'G81 — Z и отскок R', fields: ['Z', 'R'], needsFeed: true },
+      { code: 'G83', title: 'Сверление с выходом', sub: 'G83 — Z, R и шаг Q', fields: ['Z', 'R', 'Q'], needsFeed: true },
+      { code: 'MODE', title: 'Только сменить режим', sub: 'G90 / G91 / G21 / G54', fields: [], needsFeed: false },
+      { code: 'M5', title: 'Остановить шпиндель', sub: 'M5 — стоп вращения', fields: [], needsFeed: false },
+    ];
+
+    const MODE_ONLY_LIST = [
+      { code: 'G90', label: 'Абсолютные' },
+      { code: 'G91', label: 'Отсюда (шаг)' },
+      { code: 'G21', label: 'Миллиметры' },
+      { code: 'G54', label: 'База G54' },
+    ];
+
+    const PRESETS = [
+      {
+        label: 'Тест щупа вниз',
+        sub: 'G91 G31 Z-5 F50',
+        origin: 'G91', action: 'G31',
+        values: { Z: '-5', F: '50' }, returnG90: true,
+        cls: 'border-amber-500/40 text-amber-200 hover:bg-amber-500/15'
+      },
+      {
+        label: 'Подъём Z30',
+        sub: 'G90 G0 Z30',
+        origin: 'G90', action: 'G0',
+        values: { Z: '30' }, returnG90: false,
+        cls: 'border-sky-500/40 text-sky-200 hover:bg-sky-500/15'
+      },
+      {
+        label: 'В ноль X0 Y0',
+        sub: 'G90 G0 X0 Y0',
+        origin: 'G90', action: 'G0',
+        values: { X: '0', Y: '0' }, returnG90: false,
+        cls: 'border-sky-500/40 text-sky-200 hover:bg-sky-500/15'
+      },
+      {
+        label: 'Шаг +10 по X',
+        sub: 'G91 G1 X10 F300',
+        origin: 'G91', action: 'G1',
+        values: { X: '10', F: '300' }, returnG90: true,
+        cls: 'border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/15'
+      },
+      {
+        label: 'Сброс в G90',
+        sub: 'G90',
+        origin: 'G90', action: 'MODE', modeOnly: 'G90',
+        values: {}, returnG90: false,
+        cls: 'border-slate-500/60 text-slate-200 hover:bg-slate-700/40'
+      },
+      {
+        label: 'Стоп шпинделя',
+        sub: 'M5',
+        origin: 'G90', action: 'M5',
+        values: {}, returnG90: false,
+        cls: 'border-rose-500/40 text-rose-200 hover:bg-rose-500/15'
+      },
+    ];
+
+    // --- Состояние ---
+    const state = {
+      origin: 'G91',
+      action: 'G31',
+      modeOnly: 'G90',
+      returnG90: true,
+    };
+
+    const inputs = {
+      X: document.getElementById('inX'),
+      Y: document.getElementById('inY'),
+      Z: document.getElementById('inZ'),
+      R: document.getElementById('inR'),
+      P: document.getElementById('inP'),
+      Q: document.getElementById('inQ'),
+      F: document.getElementById('inF'),
+    };
+
+    // --- Элементы DOM ---
+    const elPresetsBar = document.getElementById('presetsBar');
+    const elOriginBtns = document.getElementById('originButtons');
+    const elActionBtns = document.getElementById('actionButtons');
+    const elModeOnlyBox = document.getElementById('modeOnlyBox');
+    const elModeOnlyBtns = document.getElementById('modeOnlyButtons');
+    const elCoordHintBadge = document.getElementById('coordHintBadge');
+    const elNoParamsMsg = document.getElementById('noParamsMsg');
+    const elParamsGrid = document.getElementById('paramsGrid');
+    const elDirectionHint = document.getElementById('directionHint');
+    const elLabelZ = document.getElementById('labelZ');
+    const elLabelR = document.getElementById('labelR');
+    const elSpeedMsg = document.getElementById('speedMessage');
+    const elSpeedControl = document.getElementById('speedControl');
+    const elFeedPresets = document.getElementById('feedPresets');
+    const elSafetyReturnCard = document.getElementById('safetyReturnCard');
+    const elChkReturnG90 = document.getElementById('chkReturnG90');
+    const elCodeOutput = document.getElementById('codeOutput');
+    const elLinesBadge = document.getElementById('linesBadge');
+    const elHumanDesc = document.getElementById('humanDesc');
+    const elWarnings = document.getElementById('warningsArea');
+    const elCopyBtn = document.getElementById('copyBtn');
+    const elCopyBtnText = document.getElementById('copyBtnText');
+
+    // --- Отрисовка кнопок ---
+    function renderPresets() {
+      elPresetsBar.innerHTML = '';
+      PRESETS.forEach((p) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `px-3 py-1.5 rounded-xl border bg-slate-900/70 text-left transition active:scale-[0.98] ${p.cls}`;
+        btn.innerHTML = `<span class="text-xs font-semibold">${p.label}</span> <span class="font-mono text-[11px] opacity-75">${p.sub}</span>`;
+        btn.addEventListener('click', () => {
+          state.origin = p.origin;
+          state.action = p.action;
+          if (p.modeOnly) state.modeOnly = p.modeOnly;
+          state.returnG90 = p.returnG90;
+          elChkReturnG90.checked = p.returnG90;
+          Object.keys(inputs).forEach((k) => {
+            inputs[k].value = p.values[k] !== undefined ? p.values[k] : '';
+          });
+          update();
+        });
+        elPresetsBar.appendChild(btn);
+      });
+    }
+
+    function renderOrigins() {
+      elOriginBtns.innerHTML = '';
+      const disableOrigin = state.action === 'MODE' || state.action === 'M5' || state.action === 'G4';
+      ORIGINS.forEach((o) => {
+        const active = state.origin === o.code && !disableOrigin;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.disabled = disableOrigin;
+        btn.className = disableOrigin
+          ? 'text-left p-3 rounded-xl border border-cnc-border/50 bg-slate-900/30 text-slate-600 cursor-not-allowed'
+          : active
+          ? 'text-left p-3 rounded-xl border-2 border-sky-400 bg-sky-500/15 text-white transition'
+          : 'text-left p-3 rounded-xl border border-cnc-border bg-slate-900/60 text-slate-300 hover:bg-cnc-cardHover transition';
+        btn.innerHTML = `
+          <div class="font-bold text-sm ${active ? 'text-sky-300' : ''}">${o.title}</div>
+          <div class="font-mono text-[11px] ${active ? 'text-sky-200/80' : 'text-slate-500'} mt-0.5">${o.sub}</div>
+        `;
+        btn.addEventListener('click', () => {
+          state.origin = o.code;
+          if (o.code === 'G91') {
+            state.returnG90 = true;
+            elChkReturnG90.checked = true;
+          }
+          update();
+        });
+        elOriginBtns.appendChild(btn);
+      });
+    }
+
+    function renderActions() {
+      elActionBtns.innerHTML = '';
+      ACTIONS.forEach((a) => {
+        const active = state.action === a.code;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = active
+          ? 'text-left p-3 rounded-xl border-2 border-emerald-400 bg-emerald-500/15 text-white transition'
+          : 'text-left p-3 rounded-xl border border-cnc-border bg-slate-900/60 text-slate-300 hover:bg-cnc-cardHover transition';
+        btn.innerHTML = `
+          <div class="font-bold text-sm ${active ? 'text-emerald-300' : ''}">${a.title}</div>
+          <div class="font-mono text-[11px] ${active ? 'text-emerald-200/80' : 'text-slate-500'} mt-0.5">${a.sub}</div>
+        `;
+        btn.addEventListener('click', () => {
+          state.action = a.code;
+          update();
+        });
+        elActionBtns.appendChild(btn);
+      });
+    }
+
+    function renderModeOnlyButtons() {
+      elModeOnlyBtns.innerHTML = '';
+      MODE_ONLY_LIST.forEach((m) => {
+        const active = state.modeOnly === m.code;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = active
+          ? 'p-2.5 rounded-xl border-2 border-sky-400 bg-sky-500/20 text-white text-center transition'
+          : 'p-2.5 rounded-xl border border-cnc-border bg-slate-900/60 text-slate-300 hover:bg-cnc-cardHover text-center transition';
+        btn.innerHTML = `<div class="font-mono font-bold text-sm">${m.code}</div><div class="text-[11px] text-slate-400">${m.label}</div>`;
+        btn.addEventListener('click', () => {
+          state.modeOnly = m.code;
+          update();
+        });
+        elModeOnlyBtns.appendChild(btn);
+      });
+    }
+
+    function renderFeedPresets(isProbe) {
+      const list = isProbe ? [30, 50, 100] : [100, 300, 600, 1000];
+      elFeedPresets.innerHTML = '';
+      list.forEach((val) => {
+        const active = inputs.F.value.trim() === String(val);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = active
+          ? 'px-3 py-2.5 rounded-xl border border-amber-400 bg-amber-500/20 text-amber-200 font-mono text-sm font-bold transition'
+          : 'px-3 py-2.5 rounded-xl border border-cnc-border bg-slate-900/80 text-slate-300 hover:bg-cnc-cardHover font-mono text-sm font-semibold transition';
+        btn.textContent = `${val}`;
+        btn.title = `${val} мм/мин`;
+        btn.addEventListener('click', () => {
+          inputs.F.value = String(val);
+          update();
+        });
+        elFeedPresets.appendChild(btn);
+      });
+    }
+
+    // --- Генерация понятного русского описания ---
+    function buildDescription(actionObj) {
+      const vX = inputs.X.value.trim();
+      const vY = inputs.Y.value.trim();
+      const vZ = inputs.Z.value.trim();
+      const vR = inputs.R.value.trim();
+      const vP = inputs.P.value.trim();
+      const vQ = inputs.Q.value.trim();
+      const vF = inputs.F.value.trim();
+
+      if (actionObj.code === 'MODE') {
+        const map = {
+          G90: 'Переключит станок в абсолютные координаты (G90): все дальнейшие координаты будут считаться от нуля детали.',
+          G91: 'Переключит станок в относительный режим (G91): все дальнейшие координаты будут считаться как сдвиг от текущей точки.',
+          G21: 'Переключит единицы измерения в миллиметры (G21).',
+          G54: 'Выберет первую рабочую систему координат детали (G54).',
+        };
+        return map[state.modeOnly] || '';
+      }
+
+      if (actionObj.code === 'M5') {
+        return 'Остановит вращение шпинделя.';
+      }
+
+      if (actionObj.code === 'G4') {
+        return `Станок остановится и подождёт на месте ${vP ? vP + ' сек' : '(укажите время паузы P)'}.`;
+      }
+
+      const originText =
+        state.origin === 'G91' ? 'От текущей точки' :
+        state.origin === 'G53' ? 'В машинных координатах станка (без учёта G54)' :
+        'От нуля детали';
+
+      // Формируем список осей
+      const moveParts = [];
+      if (vX !== '') {
+        if (state.origin === 'G91') {
+          moveParts.push(`${Number(vX) >= 0 ? 'вправо' : 'влево'} на ${Math.abs(Number(vX))} мм по оси X`);
+        } else {
+          moveParts.push(`в X=${vX} мм`);
+        }
+      }
+      if (vY !== '') {
+        if (state.origin === 'G91') {
+          moveParts.push(`${Number(vY) >= 0 ? 'вперёд' : 'назад'} на ${Math.abs(Number(vY))} мм по оси Y`);
+        } else {
+          moveParts.push(`в Y=${vY} мм`);
+        }
+      }
+      if (vZ !== '') {
+        if (state.origin === 'G91') {
+          moveParts.push(`${Number(vZ) >= 0 ? 'вверх' : 'вниз'} на ${Math.abs(Number(vZ))} мм по оси Z`);
+        } else {
+          moveParts.push(`в Z=${vZ} мм`);
+        }
+      }
+
+      const feedText = vF ? ` со скоростью ${vF} мм/мин` : ' (на текущей сохранённой подаче F)';
+
+      let text = '';
+      if (actionObj.code === 'G0') {
+        text = `${originText} станок на максимальной холостой скорости переедет ${moveParts.length ? moveParts.join(', ') : '(укажите хотя бы одну ось)'}.`;
+      } else if (actionObj.code === 'G1') {
+        text = `${originText} станок ровно поедет по прямой ${moveParts.length ? moveParts.join(', ') : '(укажите оси)'}${feedText}.`;
+      } else if (actionObj.code === 'G2' || actionObj.code === 'G3') {
+        const dir = actionObj.code === 'G2' ? 'по часовой стрелке' : 'против часовой стрелки';
+        text = `${originText} станок выполнит дугу ${dir} ${moveParts.length ? moveParts.join(', ') : '(укажите конечную точку)'}${vR ? ` с радиусом ${vR} мм` : ''}${feedText}.`;
+      } else if (actionObj.code === 'G31') {
+        text = `${originText} станок медленно поедет ${moveParts.length ? moveParts.join(', ') : '(укажите ось и расстояние)'}${feedText} и остановится, как только сработает датчик щупа (Probe).`;
+      } else if (actionObj.code === 'G81') {
+        text = `${originText} станок выполнит простое сверление до Z=${vZ || '?' } мм с отскоком на плоскость R=${vR || '?'} мм${feedText}.`;
+      } else if (actionObj.code === 'G83') {
+        text = `${originText} станок выполнит глубокое сверление до Z=${vZ || '?'} мм с отскоком на R=${vR || '?'} мм, врезаясь шагами по ${vQ || '?'} мм${feedText}.`;
+      }
+
+      if (state.origin === 'G91' && state.returnG90) {
+        text += ' После этого следующей строкой вернётся безопасный абсолютный режим G90.';
+      }
+      return text;
+    }
+
+    // --- Главная функция обновления ---
+    function update() {
+      const actionObj = ACTIONS.find((a) => a.code === state.action);
+      renderOrigins();
+      renderActions();
+      renderModeOnlyButtons();
+
+      // Блок выбора режима (только для MODE)
+      elModeOnlyBox.classList.toggle('hidden', actionObj.code !== 'MODE');
+
+      // Блок 2: поля координат
+      if (actionObj.fields.length === 0) {
+        elParamsGrid.classList.add('hidden');
+        elNoParamsMsg.classList.remove('hidden');
+        elCoordHintBadge.classList.add('hidden');
+        elDirectionHint.classList.add('hidden');
+      } else {
+        elParamsGrid.classList.remove('hidden');
+        elNoParamsMsg.classList.add('hidden');
+        elCoordHintBadge.classList.remove('hidden');
+
+        elCoordHintBadge.textContent =
+          state.origin === 'G91' ? 'Сдвиг от текущей точки (мм)' :
+          state.origin === 'G53' ? 'Координаты станка (мм)' :
+          'Абсолютные от нуля детали (мм)';
+
+        if (state.origin === 'G91' && actionObj.fields.some((f) => ['X', 'Y', 'Z'].includes(f))) {
+          elDirectionHint.classList.remove('hidden');
+          elDirectionHint.textContent = 'Подсказка для G91: + вправо / вперёд / вверх, − влево / назад / вниз.';
+        } else {
+          elDirectionHint.classList.add('hidden');
+        }
+
+        elLabelZ.innerHTML = (actionObj.code === 'G81' || actionObj.code === 'G83')
+          ? 'Глубина Z <span class="text-slate-500 font-normal">(мм)</span>'
+          : 'Ось Z <span class="text-slate-500 font-normal">(мм)</span>';
+        elLabelR.innerHTML = (actionObj.code === 'G81' || actionObj.code === 'G83')
+          ? 'Отскок R <span class="text-slate-500 font-normal">(мм)</span>'
+          : 'Радиус R <span class="text-slate-500 font-normal">(мм)</span>';
+
+        document.querySelectorAll('.param-box').forEach((box) => {
+          const f = box.getAttribute('data-field');
+          box.classList.toggle('hidden', !actionObj.fields.includes(f));
+        });
+      }
+
+      // Блок 3: скорость
+      if (actionObj.code === 'G0') {
+        elSpeedControl.classList.add('hidden');
+        elSpeedMsg.classList.remove('hidden');
+        elSpeedMsg.textContent = 'Максимальная холостая скорость станка (подача F не нужна).';
+      } else if (!actionObj.needsFeed) {
+        elSpeedControl.classList.add('hidden');
+        elSpeedMsg.classList.remove('hidden');
+        elSpeedMsg.textContent = 'Скорость для выбранного действия не требуется.';
+      } else {
+        elSpeedMsg.classList.add('hidden');
+        elSpeedControl.classList.remove('hidden');
+        renderFeedPresets(actionObj.code === 'G31');
+      }
+
+      // Карточка безопасного возврата в G90
+      const showReturn = state.origin === 'G91' && actionObj.code !== 'MODE' && actionObj.code !== 'M5' && actionObj.code !== 'G4';
+      elSafetyReturnCard.classList.toggle('hidden', !showReturn);
+
+      // Сборка итогового G-кода
+      const lines = [];
+      if (actionObj.code === 'MODE') {
+        lines.push(state.modeOnly);
+      } else if (actionObj.code === 'M5') {
+        lines.push('M5');
+      } else if (actionObj.code === 'G4') {
+        const pVal = inputs.P.value.trim();
+        lines.push(pVal !== '' ? `G4 P${pVal}` : 'G4');
+      } else {
+        const tokens = [state.origin, actionObj.code];
+        actionObj.fields.forEach((f) => {
+          const v = inputs[f].value.trim();
+          if (v !== '') tokens.push(`${f}${v}`);
+        });
+        if (actionObj.needsFeed && inputs.F.value.trim() !== '') {
+          tokens.push(`F${inputs.F.value.trim()}`);
+        }
+        lines.push(tokens.join(' '));
+        if (showReturn && state.returnG90) {
+          lines.push('G90');
+        }
+      }
+
+      elCodeOutput.textContent = lines.join('\n');
+      elLinesBadge.textContent = lines.length === 1 ? '1 строка' : `${lines.length} строки`;
+      elHumanDesc.textContent = buildDescription(actionObj);
+
+      // Предупреждения по безопасности
+      const warnings = [];
+      if (actionObj.code === 'G31') {
+        warnings.push('Не включайте вращение шпинделя с зажатым щупом! Держите руку на кнопке Сброс (Reset).');
+      }
+      if (actionObj.code === 'G0' && inputs.Z.value.trim() !== '' && Number(inputs.Z.value.trim()) < 0) {
+        warnings.push('Внимание: быстрый переезд G0 на отрицательный Z может привести к врезанию в заготовку или стол.');
+      }
+      if (showReturn && !state.returnG90) {
+        warnings.push('Вы отключили возврат в G90 — станок останется в относительном режиме (G91).');
+      }
+
+      if (warnings.length > 0) {
+        elWarnings.classList.remove('hidden');
+        elWarnings.innerHTML = warnings
+          .map((w) => `<div class="flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs sm:text-sm text-rose-200"><span class="leading-none text-base">⚠️</span><span>${w}</span></div>`)
+          .join('');
+      } else {
+        elWarnings.classList.add('hidden');
+        elWarnings.innerHTML = '';
+      }
+    }
+
+    // --- Обработчики событий ---
+    Object.values(inputs).forEach((el) => el.addEventListener('input', update));
+    elChkReturnG90.addEventListener('change', (e) => {
+      state.returnG90 = e.target.checked;
+      update();
+    });
+
+    document.getElementById('resetAllBtn').addEventListener('click', () => {
+      Object.values(inputs).forEach((el) => { el.value = ''; });
+      update();
+    });
+
+    // Копирование с fallback для локальных файлов (file:// / без HTTPS)
+    elCopyBtn.addEventListener('click', () => {
+      const text = elCodeOutput.textContent;
+      if (!text) return;
+
+      const showSuccess = () => {
+        elCopyBtnText.textContent = 'Скопировано!';
+        elCopyBtn.classList.remove('bg-sky-500', 'hover:bg-sky-400');
+        elCopyBtn.classList.add('bg-emerald-500', 'hover:bg-emerald-400');
+        setTimeout(() => {
+          elCopyBtnText.textContent = 'Скопировать';
+          elCopyBtn.classList.remove('bg-emerald-500', 'hover:bg-emerald-400');
+          elCopyBtn.classList.add('bg-sky-500', 'hover:bg-sky-400');
+        }, 1500);
+      };
+
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showSuccess();
+      } catch (e) {
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(text).then(showSuccess).catch(() => {});
+        }
+      }
+    });
+
+    // --- Инициализация: стартовый пример G91 G31 Z-5 F50 ---
+    inputs.Z.value = '-5';
+    inputs.F.value = '50';
+    renderPresets();
+    update();
+  </script>
+</body>
+</html>
